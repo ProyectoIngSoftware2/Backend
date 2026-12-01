@@ -43,11 +43,11 @@ VALID_BODIES = {
 def test_admin_reads_all_collections(patch_service_db, admin_headers):
     """Scenario 11: the administrator can read every collection."""
     for module, path in ADMIN_ONLY_READS:
-        patch_service_db(module, all_results=[[]])
+        patch_service_db(module, one_results=[{"total": 0}], all_results=[[]])
         with TestClient(module.app) as client:
             response = client.get(path, headers=admin_headers)
         assert response.status_code == 200, path
-        assert response.json() == {"data": []}
+        assert response.json()["data"] == []
 
 
 def test_client_forbidden_on_admin_reads(patch_service_db, client_headers):
@@ -97,14 +97,25 @@ def test_missing_token_on_admin_writes_is_401(patch_service_db):
 
 def test_catalog_reads_stay_public(patch_service_db):
     """Sprint 1 behaviour preserved: catalog GETs need no token."""
+    # List endpoints (paginated: COUNT + SELECT)
     for path in (
         "/api/v1/catalogo/mesas",
         "/api/v1/catalogo/platillos",
+    ):
+        patch_service_db(
+            catalogo_main, one_results=[{"total": 0}], all_results=[[]]
+        )
+        with TestClient(catalogo_main.app) as client:
+            response = client.get(path)
+        assert response.status_code == 200, path
+
+    # Detail endpoints (single fetchone)
+    for path in (
         "/api/v1/catalogo/mesas/1",
         "/api/v1/catalogo/platillos/1",
     ):
         patch_service_db(
-            catalogo_main, one_results=[{"id_mesa": 1}], all_results=[[]]
+            catalogo_main, one_results=[{"id_mesa": 1, "id_platillo": 1}], all_results=[[]]
         )
         with TestClient(catalogo_main.app) as client:
             response = client.get(path)

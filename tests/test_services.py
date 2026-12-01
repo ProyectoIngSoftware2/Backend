@@ -63,11 +63,11 @@ def test_openapi_available(patch_service_db):
 
 def test_clientes_list_empty(patch_service_db, admin_headers):
     """GET /api/v1/clientes returns an empty data list on an empty table."""
-    patch_service_db(clientes_main, all_results=[[]])
+    patch_service_db(clientes_main, one_results=[{"total": 0}], all_results=[[]])
     with TestClient(clientes_main.app) as client:
         response = client.get("/api/v1/clientes", headers=admin_headers)
     assert response.status_code == 200
-    assert response.json() == {"data": []}
+    assert response.json()["data"] == []
 
 
 def test_clientes_detail_not_found(patch_service_db, admin_headers):
@@ -135,11 +135,11 @@ def test_unexpected_error_is_logged_with_traceback(unexpected_failure, caplog, a
 
 
 def test_reservas_list_empty(patch_service_db, admin_headers):
-    patch_service_db(reservas_main, all_results=[[]])
+    patch_service_db(reservas_main, one_results=[{"total": 0}], all_results=[[]])
     with TestClient(reservas_main.app) as client:
         response = client.get("/api/v1/reservas", headers=admin_headers)
     assert response.status_code == 200
-    assert response.json() == {"data": []}
+    assert response.json()["data"] == []
 
 
 def test_reservas_detail_not_found(patch_service_db, admin_headers):
@@ -362,19 +362,19 @@ def test_reservas_detail_without_dishes_never_calls_catalogo(patch_service_db, m
 
 
 def test_catalogo_mesas_list_empty(patch_service_db):
-    patch_service_db(catalogo_main, all_results=[[]])
+    patch_service_db(catalogo_main, one_results=[{"total": 0}], all_results=[[]])
     with TestClient(catalogo_main.app) as client:
         response = client.get("/api/v1/catalogo/mesas")
     assert response.status_code == 200
-    assert response.json() == {"data": []}
+    assert response.json()["data"] == []
 
 
 def test_catalogo_platillos_list_empty(patch_service_db):
-    patch_service_db(catalogo_main, all_results=[[]])
+    patch_service_db(catalogo_main, one_results=[{"total": 0}], all_results=[[]])
     with TestClient(catalogo_main.app) as client:
         response = client.get("/api/v1/catalogo/platillos")
     assert response.status_code == 200
-    assert response.json() == {"data": []}
+    assert response.json()["data"] == []
 
 
 def test_catalogo_mesa_not_found(patch_service_db):

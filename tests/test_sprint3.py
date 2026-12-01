@@ -125,7 +125,7 @@ def catalogo_client_for_dishes(dish_prices):
 
 def test_list_usuarios_admin(patch_service_db, admin_headers):
     """GET /api/v1/usuarios: administrator lists all users."""
-    patch_service_db(clientes_main, all_results=[[_USUARIO_ROW, _CLIENT_USUARIO_ROW]])
+    patch_service_db(clientes_main, one_results=[{"total": 2}], all_results=[[_USUARIO_ROW, _CLIENT_USUARIO_ROW]])
     with TestClient(clientes_main.app) as client:
         response = client.get("/api/v1/usuarios", headers=admin_headers)
     assert response.status_code == 200
@@ -274,7 +274,7 @@ def test_deactivate_usuario_self_forbidden(patch_service_db, admin_headers):
 
 def test_list_roles_public(patch_service_db):
     """GET /api/v1/roles: public read."""
-    patch_service_db(clientes_main, all_results=[[_ROL_ROW, _CLIENT_ROL_ROW]])
+    patch_service_db(clientes_main, one_results=[{"total": 2}], all_results=[[_ROL_ROW, _CLIENT_ROL_ROW]])
     with TestClient(clientes_main.app) as client:
         response = client.get("/api/v1/roles")
     assert response.status_code == 200
@@ -406,7 +406,7 @@ def test_delete_role_in_use_returns_400(patch_service_db, admin_headers):
 
 def test_list_horarios_public(patch_service_db):
     """GET /api/v1/catalogo/horarios: public read."""
-    patch_service_db(catalogo_main, all_results=[[_HORARIO_ROW]])
+    patch_service_db(catalogo_main, one_results=[{"total": 1}], all_results=[[_HORARIO_ROW]])
     with TestClient(catalogo_main.app) as client:
         response = client.get("/api/v1/catalogo/horarios")
     assert response.status_code == 200
@@ -517,7 +517,7 @@ def test_deactivate_horario_admin(patch_service_db, admin_headers):
 
 def test_list_bloqueos_public(patch_service_db):
     """GET /api/v1/catalogo/bloqueos: public read."""
-    patch_service_db(catalogo_main, all_results=[[_BLOQUEO_ROW]])
+    patch_service_db(catalogo_main, one_results=[{"total": 1}], all_results=[[_BLOQUEO_ROW]])
     with TestClient(catalogo_main.app) as client:
         response = client.get("/api/v1/catalogo/bloqueos")
     assert response.status_code == 200

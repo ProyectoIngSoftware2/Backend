@@ -63,7 +63,7 @@ def test_notificaciones_health_degraded(patch_service_db):
 
 def test_list_notifications_admin(patch_service_db, admin_headers):
     """Administrator can list all notifications."""
-    patch_service_db(notificaciones_main, all_results=[[_NOTIFICACION_ROW]])
+    patch_service_db(notificaciones_main, one_results=[{"total": 1}], all_results=[[_NOTIFICACION_ROW]])
     with TestClient(notificaciones_main.app) as client:
         response = client.get(
             "/api/v1/notificaciones", headers=admin_headers
@@ -74,7 +74,7 @@ def test_list_notifications_admin(patch_service_db, admin_headers):
 
 def test_list_notifications_client(patch_service_db, client_headers):
     """Client can list notifications."""
-    patch_service_db(notificaciones_main, all_results=[[_NOTIFICACION_ROW]])
+    patch_service_db(notificaciones_main, one_results=[{"total": 1}], all_results=[[_NOTIFICACION_ROW]])
     with TestClient(notificaciones_main.app) as client:
         response = client.get(
             "/api/v1/notificaciones", headers=client_headers

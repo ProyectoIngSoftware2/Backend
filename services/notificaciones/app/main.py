@@ -36,6 +36,7 @@ from shared.auth import (
     require_roles,
 )
 from shared.database import check_connection, get_connection
+from shared.pagination import build_paginated_response, parse_pagination
 
 from .schemas import NotificacionCreate, NotificacionUpdate
 
@@ -104,41 +105,68 @@ def health():
 
 @app.get("/api/v1/notificaciones")
 def list_notifications(
+    limit: str | None = None,
+    offset: str | None = None,
+    tipo: str | None = None,
+    leida: str | None = None,
+    fecha_desde: str | None = None,
     user: CurrentUser = Depends(get_current_user),
 ):
-    """Return notifications for the authenticated user.
+    """Return notifications for the authenticated user (paginated).
 
     Administrators see all notifications; clients see only their own.
+    Ownership restriction is applied before filters, COUNT and pagination.
     """
+    pag_limit, pag_offset = parse_pagination(limit, offset)
+
+    # Validar filtros
+    if tipo is not None and tipo.strip():
+        if tipo.strip() not in ("reserva_recibida", "reserva_confirmada", "reserva_cancelada", "reserva_modificada"):
+            raise HTTPException(status_code=400, detail="Query parameter 'tipo' must be a valid notification type")
+    if leida is not None and leida.strip():
+        if leida.strip().lower() not in ("true", "false"):
+            raise HTTPException(status_code=400, detail="Query parameter 'leida' must be true or false")
+    if fecha_desde is not None and fecha_desde.strip():
+        try:
+            from datetime import date as _date
+            _date.fromisoformat(fecha_desde.strip())
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Query parameter 'fecha_desde' must be YYYY-MM-DD")
+
+    # Construir condiciones (ownership PRIMERO para clientes)
+    conditions = []
+    params = []
+    if user.rol != ROLE_ADMIN:
+        conditions.append(
+            "n.id_reserva IN (SELECT r.id_reserva FROM reservas r WHERE r.id_cliente = %s)"
+        )
+        params.append(user.id_cliente)
+
+    if tipo is not None and tipo.strip():
+        conditions.append("n.tipo = %s")
+        params.append(tipo.strip())
+    if leida is not None and leida.strip():
+        conditions.append("n.leida = %s")
+        params.append(leida.strip().lower() == "true")
+    if fecha_desde is not None and fecha_desde.strip():
+        conditions.append("n.fecha_creacion >= %s::date")
+        params.append(fecha_desde.strip())
+
+    where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
     try:
         with get_connection(row_factory=dict_row) as conn:
             with conn.cursor() as cur:
-                if user.rol == ROLE_ADMIN:
-                    cur.execute(
-                        f"""
-                        SELECT {_NOTIFICACION_COLUMNS}
-                        FROM notificaciones
-                        ORDER BY fecha_creacion DESC;
-                        """
-                    )
-                else:
-                    # Client: only notifications for their own reservations.
-                    # We join with reservas via a subquery to filter by
-                    # id_cliente (F-01: read-only access to own data).
-                    # This is a read-only query, not a data ownership violation.
-                    cur.execute(
-                        f"""
-                        SELECT {_NOTIFICACION_COLUMNS}
-                        FROM notificaciones n
-                        WHERE n.id_reserva IN (
-                            SELECT r.id_reserva
-                            FROM reservas r
-                            WHERE r.id_cliente = %s
-                        )
-                        ORDER BY n.fecha_creacion DESC;
-                        """,
-                        (user.id_cliente,),
-                    )
+                cur.execute(f"SELECT COUNT(*) AS total FROM notificaciones n{where}", tuple(params))
+                total = cur.fetchone()["total"]
+                cur.execute(
+                    f"""
+                    SELECT {_NOTIFICACION_COLUMNS}
+                    FROM notificaciones n{where}
+                    ORDER BY n.fecha_creacion DESC
+                    LIMIT %s OFFSET %s;
+                    """,
+                    tuple(params) + (pag_limit, pag_offset),
+                )
                 rows = cur.fetchall()
     except psycopg.OperationalError:
         logger.exception("Database connection failed while listing notifications")
@@ -146,7 +174,7 @@ def list_notifications(
     except Exception:
         logger.exception("Unexpected error while listing notifications")
         raise HTTPException(status_code=500, detail="Internal server error")
-    return {"data": rows}
+    return build_paginated_response(rows, total, pag_limit, pag_offset)
 
 
 @app.get("/api/v1/notificaciones/{id_notificacion}")

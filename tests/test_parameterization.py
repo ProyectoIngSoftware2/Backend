@@ -71,10 +71,10 @@ def test_catalogo_detail_passes_id_as_parameter(patch_service_db):
     assert params == (777,), "the id must be passed as a separate parameter"
 
 
-def test_list_endpoints_send_static_sql_without_parameters(patch_service_db, admin_headers):
-    """List endpoints execute static SQL and bind no user input at all."""
+def test_list_endpoints_use_parameterized_pagination(patch_service_db, admin_headers):
+    """List endpoints use parameterized LIMIT/OFFSET (no inlined user input)."""
     for module in (clientes_main, catalogo_main):
-        patch_service_db(module, all_results=[[]])
+        patch_service_db(module, one_results=[{"total": 0}], all_results=[[]])
         with TestClient(module.app) as client:
             path = (
                 "/api/v1/clientes"
@@ -83,6 +83,9 @@ def test_list_endpoints_send_static_sql_without_parameters(patch_service_db, adm
             )
             response = client.get(path, headers=admin_headers)
         assert response.status_code == 200
-        query, params = patch_service_db.last_connection.executed[0]
-        assert "%s" not in query
-        assert params is None
+        # executed[0] is COUNT, executed[1] is SELECT with LIMIT/OFFSET
+        assert len(patch_service_db.last_connection.executed) == 2
+        query, params = patch_service_db.last_connection.executed[1]
+        # Pagination params are bound, not inlined
+        assert params is not None
+        assert "LIMIT %s OFFSET %s" in query

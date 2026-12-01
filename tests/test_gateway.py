@@ -119,9 +119,9 @@ def test_gateway_services_health_degraded():
 
 def test_gateway_routes_to_all_three_services(patch_service_db, admin_headers):
     """GET /api/v1/... is proxied to the correct microservice."""
-    patch_service_db(clientes_main, all_results=[[]])
-    patch_service_db(reservas_main, all_results=[[]])
-    patch_service_db(catalogo_main, all_results=[[]])
+    patch_service_db(clientes_main, one_results=[{"total": 0}], all_results=[[]])
+    patch_service_db(reservas_main, one_results=[{"total": 0}], all_results=[[]])
+    patch_service_db(catalogo_main, one_results=[{"total": 0}], all_results=[[]])
 
     client = make_client(ServiceRouterTransport())
     try:
@@ -133,13 +133,13 @@ def test_gateway_routes_to_all_three_services(patch_service_db, admin_headers):
         client.__exit__(None, None, None)
 
     assert clientes.status_code == 200
-    assert clientes.json() == {"data": []}
+    assert clientes.json()["data"] == []
     assert reservas.status_code == 200
-    assert reservas.json() == {"data": []}
+    assert reservas.json()["data"] == []
     assert mesas.status_code == 200
-    assert mesas.json() == {"data": []}
+    assert mesas.json()["data"] == []
     assert platillos.status_code == 200
-    assert platillos.json() == {"data": []}
+    assert platillos.json()["data"] == []
 
 
 def test_gateway_routes_detail_and_404(patch_service_db, admin_headers):
@@ -230,14 +230,14 @@ def test_gateway_routes_auth_login_to_auth_service(patch_service_db):
 
 def test_gateway_forwards_authorization_header(patch_service_db, admin_headers):
     """The Authorization header reaches the microservice untouched."""
-    patch_service_db(clientes_main, all_results=[[]])
+    patch_service_db(clientes_main, one_results=[{"total": 0}], all_results=[[]])
     client = make_client(ServiceRouterTransport())
     try:
         with_token = client.get("/api/v1/clientes", headers=admin_headers)
     finally:
         client.__exit__(None, None, None)
     assert with_token.status_code == 200
-    assert with_token.json() == {"data": []}
+    assert with_token.json()["data"] == []
 
 
 def test_gateway_cannot_bypass_authorization(patch_service_db):

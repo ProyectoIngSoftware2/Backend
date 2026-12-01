@@ -7,7 +7,7 @@
 >
 > Interactive Swagger UI: `http://localhost:8000/docs`.
 > This document matches the actual implementation on branch
-> `Dev/Noe-Mejia` (Sprint 2). If something here disagrees with `/docs`,
+> `Dev/Noe-Mejia` (Sprint 6). If something here disagrees with `/docs`,
 > `/docs` reflects the code and this file will be corrected.
 
 ---
@@ -622,3 +622,39 @@ curl -s -X POST $BASE/api/v1/auth/login -H "Content-Type: application/json" \
 - [ ] Handle `503/504` as transient backend issues (retry/notify).
 - [ ] Configure the backend's `CORS_ORIGINS` with the frontend origin
       before enabling cross-origin calls.
+
+---
+
+## Pagination (Sprint 6)
+
+All list endpoints now support pagination via query parameters:
+
+- `limit` (int, default 50, max 200): number of items per page
+- `offset` (int, default 0): number of items to skip
+
+Response includes a `pagination` object:
+
+```json
+{
+  "data": [...],
+  "pagination": {
+    "limit": 50,
+    "offset": 0,
+    "total": 123,
+    "has_more": true
+  }
+}
+```
+
+Invalid values (limit < 1, limit > 200, offset < 0, non-numeric) return HTTP 400.
+
+## Notifications (Sprint 5)
+
+Base URL: `/api/v1/notificaciones`
+
+- `GET /api/v1/notificaciones` — List (admin sees all, client sees own)
+- `GET /api/v1/notificaciones/{id}` — Get by ID
+- `POST /api/v1/notificaciones` — Create (admin only)
+- `PATCH/PUT /api/v1/notificaciones/{id}` — Update (admin/owner)
+
+Filters: `tipo`, `leida`, `fecha_desde`
