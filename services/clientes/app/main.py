@@ -48,6 +48,7 @@ from shared.auth import (
     require_roles,
 )
 from shared.database import check_connection, get_connection
+from shared.pagination import build_paginated_response, parse_pagination
 
 from .schemas import ClienteActualizar, ClienteRegistro
 from .schemas_usuarios import (
@@ -110,36 +111,54 @@ def health():
 
 @app.get("/api/v1/clientes")
 def list_customers(
+    limit: str | None = None,
+    offset: str | None = None,
+    nombre: str | None = None,
+    telefono: str | None = None,
+    activo: str | None = None,
     user: CurrentUser = Depends(require_roles(ROLE_ADMIN)),
 ):
-    """Return all registered customers (administrators only)."""
+    """Return registered customers (administrators only, paginated)."""
+    pag_limit, pag_offset = parse_pagination(limit, offset)
+
+    conditions = []
+    params = []
+    if nombre is not None and nombre.strip():
+        conditions.append("(nombre ILIKE %s OR apellido ILIKE %s)")
+        params.extend([f"%{nombre.strip()}%", f"%{nombre.strip()}%"])
+    if telefono is not None and telefono.strip():
+        conditions.append("telefono ILIKE %s")
+        params.append(f"%{telefono.strip()}%")
+    if activo is not None and activo.strip():
+        val = activo.strip().lower()
+        if val not in ("true", "false"):
+            raise HTTPException(status_code=400, detail="Query parameter 'activo' must be true or false")
+        conditions.append("activo = %s")
+        params.append(val == "true")
+
+    where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
     try:
         with get_connection(row_factory=dict_row) as conn:
             with conn.cursor() as cur:
+                cur.execute(f"SELECT COUNT(*) AS total FROM clientes{where}", tuple(params))
+                total = cur.fetchone()["total"]
                 cur.execute(
                     f"""
                     SELECT {_CLIENT_COLUMNS}
-                    FROM clientes
-                    ORDER BY id_cliente;
-                    """
+                    FROM clientes{where}
+                    ORDER BY id_cliente
+                    LIMIT %s OFFSET %s;
+                    """,
+                    tuple(params) + (pag_limit, pag_offset),
                 )
                 rows = cur.fetchall()
     except psycopg.OperationalError:
-        # Connection-class failures: the database is unreachable.
         logger.exception("Database connection failed while listing customers")
-        raise HTTPException(
-            status_code=503,
-            detail="Database connection failed",
-        )
+        raise HTTPException(status_code=503, detail="Database connection failed")
     except Exception:
-        # Anything else is an unexpected internal error: log it, but do
-        # not tell the client what happened beyond a generic message.
         logger.exception("Unexpected error while listing customers")
-        raise HTTPException(
-            status_code=500,
-            detail="Internal server error",
-        )
-    return {"data": rows}
+        raise HTTPException(status_code=500, detail="Internal server error")
+    return build_paginated_response(rows, total, pag_limit, pag_offset)
 
 
 @app.get("/api/v1/clientes/{id_cliente}")
@@ -455,18 +474,47 @@ def deactivate_customer(
 
 @app.get("/api/v1/usuarios")
 def list_usuarios(
+    limit: str | None = None,
+    offset: str | None = None,
+    rol: str | None = None,
+    activo: str | None = None,
+    correo: str | None = None,
     user: CurrentUser = Depends(require_roles(ROLE_ADMIN)),
 ):
-    """Return all internal users (administrators only)."""
+    """Return internal users (administrators only, paginated)."""
+    pag_limit, pag_offset = parse_pagination(limit, offset)
+
+    conditions = []
+    params = []
+    if rol is not None and rol.strip():
+        if rol.strip() not in ("administrador", "cliente"):
+            raise HTTPException(status_code=400, detail="Query parameter 'rol' must be a valid role")
+        conditions.append("rol = %s")
+        params.append(rol.strip())
+    if activo is not None and activo.strip():
+        val = activo.strip().lower()
+        if val not in ("true", "false"):
+            raise HTTPException(status_code=400, detail="Query parameter 'activo' must be true or false")
+        conditions.append("activo = %s")
+        params.append(val == "true")
+    if correo is not None and correo.strip():
+        conditions.append("correo ILIKE %s")
+        params.append(f"%{correo.strip()}%")
+
+    where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
     try:
         with get_connection(row_factory=dict_row) as conn:
             with conn.cursor() as cur:
+                cur.execute(f"SELECT COUNT(*) AS total FROM usuarios{where}", tuple(params))
+                total = cur.fetchone()["total"]
                 cur.execute(
-                    """
+                    f"""
                     SELECT id_usuario, correo, rol, activo, fecha_creacion
-                    FROM usuarios
-                    ORDER BY id_usuario;
-                    """
+                    FROM usuarios{where}
+                    ORDER BY id_usuario
+                    LIMIT %s OFFSET %s;
+                    """,
+                    tuple(params) + (pag_limit, pag_offset),
                 )
                 rows = cur.fetchall()
     except psycopg.OperationalError:
@@ -475,7 +523,7 @@ def list_usuarios(
     except Exception:
         logger.exception("Unexpected error while listing users")
         raise HTTPException(status_code=500, detail="Internal server error")
-    return {"data": rows}
+    return build_paginated_response(rows, total, pag_limit, pag_offset)
 
 
 @app.get("/api/v1/usuarios/{id_usuario}")
@@ -647,17 +695,37 @@ def deactivate_usuario(
 
 
 @app.get("/api/v1/roles")
-def list_roles():
-    """Return all available roles (public read)."""
+def list_roles(
+    limit: str | None = None,
+    offset: str | None = None,
+    activo: str | None = None,
+):
+    """Return available roles (public read, paginated)."""
+    pag_limit, pag_offset = parse_pagination(limit, offset)
+
+    conditions = []
+    params = []
+    if activo is not None and activo.strip():
+        val = activo.strip().lower()
+        if val not in ("true", "false"):
+            raise HTTPException(status_code=400, detail="Query parameter 'activo' must be true or false")
+        conditions.append("activo = %s")
+        params.append(val == "true")
+
+    where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
     try:
         with get_connection(row_factory=dict_row) as conn:
             with conn.cursor() as cur:
+                cur.execute(f"SELECT COUNT(*) AS total FROM roles{where}", tuple(params))
+                total = cur.fetchone()["total"]
                 cur.execute(
-                    """
+                    f"""
                     SELECT id_rol, nombre, descripcion, activo
-                    FROM roles
-                    ORDER BY id_rol;
-                    """
+                    FROM roles{where}
+                    ORDER BY id_rol
+                    LIMIT %s OFFSET %s;
+                    """,
+                    tuple(params) + (pag_limit, pag_offset),
                 )
                 rows = cur.fetchall()
     except psycopg.OperationalError:
@@ -666,7 +734,7 @@ def list_roles():
     except Exception:
         logger.exception("Unexpected error while listing roles")
         raise HTTPException(status_code=500, detail="Internal server error")
-    return {"data": rows}
+    return build_paginated_response(rows, total, pag_limit, pag_offset)
 
 
 @app.get("/api/v1/roles/{id_rol}")

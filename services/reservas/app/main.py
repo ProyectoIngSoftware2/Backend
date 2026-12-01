@@ -79,6 +79,7 @@ from shared.auth import (
     require_roles,
 )
 from shared.database import check_connection, get_connection
+from shared.pagination import build_paginated_response, parse_pagination
 
 from .outbox import record_event
 from .schemas import ReservaCreate, ReservaUpdate
@@ -191,37 +192,96 @@ def health():
 
 @app.get("/api/v1/reservas")
 def list_reservations(
+    limit: str | None = None,
+    offset: str | None = None,
+    estado: str | None = None,
+    id_cliente: str | None = None,
+    id_mesa: str | None = None,
+    fecha_inicio: str | None = None,
+    fecha_fin: str | None = None,
     user: CurrentUser = Depends(require_roles(ROLE_ADMIN)),
 ):
-    """Return all reservations (administrators only, read-only)."""
+    """Return reservations (administrators only, read-only, paginated)."""
+    pag_limit, pag_offset = parse_pagination(limit, offset)
+
+    conditions = []
+    params = []
+    if estado is not None and estado.strip():
+        if estado.strip() not in _ESTADOS_RESERVA:
+            raise HTTPException(status_code=400, detail="Query parameter 'estado' must be a valid reservation state")
+        conditions.append("r.estado = %s")
+        params.append(estado.strip())
+    if id_cliente is not None and id_cliente.strip():
+        try:
+            ic = int(id_cliente.strip())
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Query parameter 'id_cliente' must be a positive integer")
+        if ic < 1:
+            raise HTTPException(status_code=400, detail="Query parameter 'id_cliente' must be a positive integer")
+        conditions.append("r.id_cliente = %s")
+        params.append(ic)
+    if id_mesa is not None and id_mesa.strip():
+        try:
+            im = int(id_mesa.strip())
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Query parameter 'id_mesa' must be a positive integer")
+        if im < 1:
+            raise HTTPException(status_code=400, detail="Query parameter 'id_mesa' must be a positive integer")
+        conditions.append("r.id_mesa = %s")
+        params.append(im)
+    if fecha_inicio is not None and fecha_inicio.strip():
+        try:
+            from datetime import date as _date
+            fi = _date.fromisoformat(fecha_inicio.strip())
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Query parameter 'fecha_inicio' must be YYYY-MM-DD")
+        conditions.append("r.fecha_hora_inicio >= %s::date")
+        params.append(fi.isoformat())
+    if fecha_fin is not None and fecha_fin.strip():
+        try:
+            from datetime import date as _date
+            ff = _date.fromisoformat(fecha_fin.strip())
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Query parameter 'fecha_fin' must be YYYY-MM-DD")
+        conditions.append("r.fecha_hora_inicio < (%s::date + INTERVAL '1 day')")
+        params.append(ff.isoformat())
+    if fecha_inicio is not None and fecha_inicio.strip() and fecha_fin is not None and fecha_fin.strip():
+        try:
+            from datetime import date as _date
+            fi = _date.fromisoformat(fecha_inicio.strip())
+            ff = _date.fromisoformat(fecha_fin.strip())
+            if fi > ff:
+                raise HTTPException(status_code=400, detail="'fecha_inicio' must be on or before 'fecha_fin'")
+        except ValueError:
+            pass
+
+    where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
     try:
         with get_connection(row_factory=dict_row) as conn:
             with conn.cursor() as cur:
+                cur.execute(f"SELECT COUNT(*) AS total FROM reservas r{where}", tuple(params))
+                total = cur.fetchone()["total"]
                 cur.execute(
-                    """
+                    f"""
                     SELECT r.id_reserva, r.codigo_reserva, r.id_cliente,
                            r.id_mesa, r.fecha_hora_inicio, r.duracion_minutos,
                            r.cantidad_personas, r.estado, r.observaciones,
                            r.fecha_creacion, r.fecha_actualizacion,
                            r.id_administrador
-                    FROM reservas r
-                    ORDER BY r.fecha_hora_inicio;
-                    """
+                    FROM reservas r{where}
+                    ORDER BY r.fecha_hora_inicio
+                    LIMIT %s OFFSET %s;
+                    """,
+                    tuple(params) + (pag_limit, pag_offset),
                 )
                 rows = cur.fetchall()
     except psycopg.OperationalError:
         logger.exception("Database connection failed while listing reservations")
-        raise HTTPException(
-            status_code=503,
-            detail="Database connection failed",
-        )
+        raise HTTPException(status_code=503, detail="Database connection failed")
     except Exception:
         logger.exception("Unexpected error while listing reservations")
-        raise HTTPException(
-            status_code=500,
-            detail="Internal server error",
-        )
-    return {"data": rows}
+        raise HTTPException(status_code=500, detail="Internal server error")
+    return build_paginated_response(rows, total, pag_limit, pag_offset)
 
 
 def _catalogo_client() -> httpx.Client:
@@ -1587,6 +1647,8 @@ def reservation_report(
     estado: str | None = None,
     id_cliente: str | None = None,
     id_mesa: str | None = None,
+    limit: str | None = None,
+    offset: str | None = None,
     user: CurrentUser = Depends(require_roles(ROLE_ADMIN)),
 ):
     """Reservation report with filters (administrators only, read-only).
@@ -1614,6 +1676,7 @@ def reservation_report(
     filters, conditions, params = _parse_reporte_params(
         fecha_inicio, fecha_fin, estado, id_cliente, id_mesa
     )
+    pag_limit, pag_offset = parse_pagination(limit, offset)
     # ``where`` can only ever contain the static fragments appended by
     # _parse_reporte_params; user values live exclusively in params.
     where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
@@ -1626,9 +1689,10 @@ def reservation_report(
                     f"""
                     SELECT {_RESERVA_COLUMNS}
                     FROM reservas{where}
-                    ORDER BY fecha_hora_inicio, codigo_reserva;
+                    ORDER BY fecha_hora_inicio, codigo_reserva
+                    LIMIT %s OFFSET %s;
                     """,
-                    bound,
+                    bound + (pag_limit, pag_offset),
                 )
                 rows = cur.fetchall()
 
@@ -1653,6 +1717,12 @@ def reservation_report(
                 "por_estado": por_estado,
             },
             "reservas": rows,
+            "pagination": {
+                "limit": pag_limit,
+                "offset": pag_offset,
+                "total": sum(por_estado.values()),
+                "has_more": pag_offset + len(rows) < sum(por_estado.values()),
+            },
         }
     except HTTPException:
         raise

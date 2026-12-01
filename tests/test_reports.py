@@ -98,16 +98,19 @@ def test_reports_admin_with_all_filters(patch_service_db, admin_headers):
         "RES-BBBB-2222",
     ]
 
-    # Two statements (rows + counts), both with the same five-bound
-    # parameter tuple: values never appear in the SQL text (F-07).
+    # Two statements (rows + counts): rows has five filters + limit/offset,
+    # counts has five filters only (F-07).
     executed = patch_service_db.last_connection.executed
     assert len(executed) == 2, "expected the rows query and the counts query"
     expected_params = ("2026-11-01", "2026-11-30", "confirmada", 7, 2)
-    for query, params in executed:
-        assert query.count("%s") == 5, "one placeholder per filter value"
-        assert params == expected_params
-        assert "2026-11-01" not in query, "the date must not be inlined"
-        assert "confirmada" not in query, "the estado must not be inlined"
+    # Rows query: 5 filters + limit + offset = 7 placeholders
+    assert executed[0][0].count("%s") == 7, "five filters + limit + offset"
+    assert executed[0][1] == expected_params + (50, 0), "filters + default pagination"
+    # Counts query: 5 filters only
+    assert executed[1][0].count("%s") == 5, "five filters only"
+    assert executed[1][1] == expected_params
+    assert "2026-11-01" not in executed[0][0], "the date must not be inlined"
+    assert "confirmada" not in executed[0][0], "the estado must not be inlined"
     assert "GROUP BY estado" in executed[1][0]
     assert "ORDER BY fecha_hora_inicio" in executed[0][0]
 
@@ -132,9 +135,11 @@ def test_reports_without_filters(patch_service_db, admin_headers):
 
     executed = patch_service_db.last_connection.executed
     assert len(executed) == 2
-    for query, params in executed:
-        assert "WHERE" not in query, "no filter must produce no WHERE clause"
-        assert params == ()
+    # Rows query has limit/offset params even without filters
+    assert "WHERE" not in executed[0][0], "no filter must produce no WHERE clause"
+    assert executed[0][1] == (50, 0), "default pagination params"
+    assert "WHERE" not in executed[1][0], "no filter must produce no WHERE clause"
+    assert executed[1][1] == ()
 
 
 def test_reports_single_filter_binds_one_parameter(patch_service_db, admin_headers):
@@ -152,8 +157,8 @@ def test_reports_single_filter_binds_one_parameter(patch_service_db, admin_heade
     assert data["filtros"]["estado"] is None
 
     executed = patch_service_db.last_connection.executed
-    assert executed[0][0].count("%s") == 1
-    assert executed[0][1] == (7,)
+    assert executed[0][0].count("%s") == 3, "one filter + limit + offset"
+    assert executed[0][1] == (7, 50, 0), "filter + default pagination"
     assert "id_cliente = %s" in executed[0][0]
 
 

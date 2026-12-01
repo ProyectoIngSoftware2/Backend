@@ -33,6 +33,7 @@ from psycopg.rows import dict_row
 
 from shared.auth import ROLE_ADMIN, CurrentUser, require_roles
 from shared.database import check_connection, get_connection
+from shared.pagination import build_paginated_response, parse_pagination
 
 from .schemas import (
     MesaActualizar,
@@ -98,33 +99,61 @@ def health():
 
 
 @app.get("/api/v1/catalogo/mesas")
-def list_tables():
-    """Return all restaurant tables with their status (read-only)."""
+def list_tables(
+    limit: str | None = None,
+    offset: str | None = None,
+    estado: str | None = None,
+    capacidad_min: str | None = None,
+    activa: str | None = None,
+):
+    """Return restaurant tables with their status (read-only, paginated)."""
+    pag_limit, pag_offset = parse_pagination(limit, offset)
+
+    conditions = []
+    params = []
+    if estado is not None and estado.strip():
+        conditions.append("estado = %s")
+        params.append(estado.strip())
+    if capacidad_min is not None and capacidad_min.strip():
+        try:
+            cap = int(capacidad_min.strip())
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Query parameter 'capacidad_min' must be an integer")
+        if cap < 1:
+            raise HTTPException(status_code=400, detail="Query parameter 'capacidad_min' must be >= 1")
+        conditions.append("capacidad >= %s")
+        params.append(cap)
+    if activa is not None and activa.strip():
+        val = activa.strip().lower()
+        if val not in ("true", "false"):
+            raise HTTPException(status_code=400, detail="Query parameter 'activa' must be true or false")
+        conditions.append("activa = %s")
+        params.append(val == "true")
+
+    where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
     try:
         with get_connection(row_factory=dict_row) as conn:
             with conn.cursor() as cur:
+                cur.execute(f"SELECT COUNT(*) AS total FROM mesas{where}", tuple(params))
+                total = cur.fetchone()["total"]
                 cur.execute(
-                    """
+                    f"""
                     SELECT id_mesa, numero_mesa, capacidad, ubicacion,
                            estado, activa
-                    FROM mesas
-                    ORDER BY numero_mesa;
-                    """
+                    FROM mesas{where}
+                    ORDER BY numero_mesa
+                    LIMIT %s OFFSET %s;
+                    """,
+                    tuple(params) + (pag_limit, pag_offset),
                 )
                 rows = cur.fetchall()
     except psycopg.OperationalError:
         logger.exception("Database connection failed while listing tables")
-        raise HTTPException(
-            status_code=503,
-            detail="Database connection failed",
-        )
+        raise HTTPException(status_code=503, detail="Database connection failed")
     except Exception:
         logger.exception("Unexpected error while listing tables")
-        raise HTTPException(
-            status_code=500,
-            detail="Internal server error",
-        )
-    return {"data": rows}
+        raise HTTPException(status_code=500, detail="Internal server error")
+    return build_paginated_response(rows, total, pag_limit, pag_offset)
 
 
 @app.get("/api/v1/catalogo/mesas/{id_mesa}")
@@ -161,33 +190,71 @@ def get_table(id_mesa: int):
 
 
 @app.get("/api/v1/catalogo/platillos")
-def list_dishes():
-    """Return all menu items with their availability (read-only)."""
+def list_dishes(
+    limit: str | None = None,
+    offset: str | None = None,
+    disponible: str | None = None,
+    nombre: str | None = None,
+    precio_min: str | None = None,
+    precio_max: str | None = None,
+):
+    """Return menu items with their availability (read-only, paginated)."""
+    pag_limit, pag_offset = parse_pagination(limit, offset)
+
+    conditions = []
+    params = []
+    if disponible is not None and disponible.strip():
+        val = disponible.strip().lower()
+        if val not in ("true", "false"):
+            raise HTTPException(status_code=400, detail="Query parameter 'disponible' must be true or false")
+        conditions.append("disponible = %s")
+        params.append(val == "true")
+    if nombre is not None and nombre.strip():
+        conditions.append("nombre ILIKE %s")
+        params.append(f"%{nombre.strip()}%")
+    if precio_min is not None and precio_min.strip():
+        try:
+            pmin = float(precio_min.strip())
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Query parameter 'precio_min' must be a number")
+        if pmin < 0:
+            raise HTTPException(status_code=400, detail="Query parameter 'precio_min' must be >= 0")
+        conditions.append("precio >= %s")
+        params.append(pmin)
+    if precio_max is not None and precio_max.strip():
+        try:
+            pmax = float(precio_max.strip())
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Query parameter 'precio_max' must be a number")
+        if pmax < 0:
+            raise HTTPException(status_code=400, detail="Query parameter 'precio_max' must be >= 0")
+        conditions.append("precio <= %s")
+        params.append(pmax)
+
+    where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
     try:
         with get_connection(row_factory=dict_row) as conn:
             with conn.cursor() as cur:
+                cur.execute(f"SELECT COUNT(*) AS total FROM platillos{where}", tuple(params))
+                total = cur.fetchone()["total"]
                 cur.execute(
-                    """
+                    f"""
                     SELECT id_platillo, nombre, descripcion, precio,
                            disponible, fecha_creacion
-                    FROM platillos
-                    ORDER BY id_platillo;
-                    """
+                    FROM platillos{where}
+                    ORDER BY id_platillo
+                    LIMIT %s OFFSET %s;
+                    """,
+                    tuple(params) + (pag_limit, pag_offset),
                 )
                 rows = cur.fetchall()
     except psycopg.OperationalError:
         logger.exception("Database connection failed while listing dishes")
-        raise HTTPException(
-            status_code=503,
-            detail="Database connection failed",
-        )
+        raise HTTPException(status_code=503, detail="Database connection failed")
     except Exception:
         logger.exception("Unexpected error while listing dishes")
-        raise HTTPException(
-            status_code=500,
-            detail="Internal server error",
-        )
-    return {"data": rows}
+        raise HTTPException(status_code=500, detail="Internal server error")
+    return build_paginated_response(rows, total, pag_limit, pag_offset)
 
 
 @app.get("/api/v1/catalogo/platillos/{id_platillo}")
@@ -523,18 +590,48 @@ def update_dish(
 
 
 @app.get("/api/v1/catalogo/horarios")
-def list_horarios():
-    """Return all operating hours (public read)."""
+def list_horarios(
+    limit: str | None = None,
+    offset: str | None = None,
+    dia_semana: str | None = None,
+    activo: str | None = None,
+):
+    """Return operating hours (public read, paginated)."""
+    pag_limit, pag_offset = parse_pagination(limit, offset)
+
+    conditions = []
+    params = []
+    if dia_semana is not None and dia_semana.strip():
+        try:
+            ds = int(dia_semana.strip())
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Query parameter 'dia_semana' must be an integer")
+        if ds < 1 or ds > 7:
+            raise HTTPException(status_code=400, detail="Query parameter 'dia_semana' must be between 1 and 7")
+        conditions.append("dia_semana = %s")
+        params.append(ds)
+    if activo is not None and activo.strip():
+        val = activo.strip().lower()
+        if val not in ("true", "false"):
+            raise HTTPException(status_code=400, detail="Query parameter 'activo' must be true or false")
+        conditions.append("activo = %s")
+        params.append(val == "true")
+
+    where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
     try:
         with get_connection(row_factory=dict_row) as conn:
             with conn.cursor() as cur:
+                cur.execute(f"SELECT COUNT(*) AS total FROM horarios{where}", tuple(params))
+                total = cur.fetchone()["total"]
                 cur.execute(
-                    """
+                    f"""
                     SELECT id_horario, dia_semana, hora_apertura, hora_cierre,
                            intervalo_minutos, activo
-                    FROM horarios
-                    ORDER BY dia_semana, hora_apertura;
-                    """
+                    FROM horarios{where}
+                    ORDER BY dia_semana, hora_apertura
+                    LIMIT %s OFFSET %s;
+                    """,
+                    tuple(params) + (pag_limit, pag_offset),
                 )
                 rows = cur.fetchall()
     except psycopg.OperationalError:
@@ -543,7 +640,7 @@ def list_horarios():
     except Exception:
         logger.exception("Unexpected error while listing horarios")
         raise HTTPException(status_code=500, detail="Internal server error")
-    return {"data": rows}
+    return build_paginated_response(rows, total, pag_limit, pag_offset)
 
 
 @app.get("/api/v1/catalogo/horarios/{id_horario}")
@@ -701,18 +798,59 @@ def deactivate_horario(
 
 
 @app.get("/api/v1/catalogo/bloqueos")
-def list_bloqueos():
-    """Return all blocked periods (public read)."""
+def list_bloqueos(
+    limit: str | None = None,
+    offset: str | None = None,
+    id_mesa: str | None = None,
+    fecha_inicio: str | None = None,
+    fecha_fin: str | None = None,
+):
+    """Return blocked periods (public read, paginated)."""
+    pag_limit, pag_offset = parse_pagination(limit, offset)
+
+    conditions = []
+    params = []
+    if id_mesa is not None and id_mesa.strip():
+        try:
+            mid = int(id_mesa.strip())
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Query parameter 'id_mesa' must be an integer")
+        if mid < 1:
+            raise HTTPException(status_code=400, detail="Query parameter 'id_mesa' must be >= 1")
+        conditions.append("id_mesa = %s")
+        params.append(mid)
+    if fecha_inicio is not None and fecha_inicio.strip():
+        try:
+            from datetime import date as _date
+            fi = _date.fromisoformat(fecha_inicio.strip())
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Query parameter 'fecha_inicio' must be YYYY-MM-DD")
+        conditions.append("inicio >= %s::date")
+        params.append(fi.isoformat())
+    if fecha_fin is not None and fecha_fin.strip():
+        try:
+            from datetime import date as _date
+            ff = _date.fromisoformat(fecha_fin.strip())
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Query parameter 'fecha_fin' must be YYYY-MM-DD")
+        conditions.append("fin < (%s::date + INTERVAL '1 day')")
+        params.append(ff.isoformat())
+
+    where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
     try:
         with get_connection(row_factory=dict_row) as conn:
             with conn.cursor() as cur:
+                cur.execute(f"SELECT COUNT(*) AS total FROM bloqueos_horario{where}", tuple(params))
+                total = cur.fetchone()["total"]
                 cur.execute(
-                    """
+                    f"""
                     SELECT id_bloqueo, id_mesa, inicio, fin, motivo,
                            creado_por, fecha_creacion
-                    FROM bloqueos_horario
-                    ORDER BY inicio;
-                    """
+                    FROM bloqueos_horario{where}
+                    ORDER BY inicio
+                    LIMIT %s OFFSET %s;
+                    """,
+                    tuple(params) + (pag_limit, pag_offset),
                 )
                 rows = cur.fetchall()
     except psycopg.OperationalError:
@@ -721,7 +859,7 @@ def list_bloqueos():
     except Exception:
         logger.exception("Unexpected error while listing bloqueos")
         raise HTTPException(status_code=500, detail="Internal server error")
-    return {"data": rows}
+    return build_paginated_response(rows, total, pag_limit, pag_offset)
 
 
 @app.get("/api/v1/catalogo/bloqueos/{id_bloqueo}")
