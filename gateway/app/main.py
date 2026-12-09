@@ -83,6 +83,15 @@ settings = GatewaySettings()
 DOWNSTREAM_TIMEOUT = 10.0
 
 # Hop-by-hop headers must not be forwarded by a proxy.
+#
+# accept-encoding is included on purpose: it describes what THIS hop (the
+# gateway's httpx client) can decode, not what the original client accepts.
+# Forwarding the browser's value (gzip, deflate, br, zstd) makes Cloudflare
+# answer with brotli, which httpx cannot decode without the brotli package;
+# the undecodable bytes then fall into the upstream.text fallback below and
+# the re-serialized body reaches the frontend as escaped garbage. Stripping
+# it lets httpx fall back to its own default (gzip, deflate), which it can
+# always decode.
 HOP_BY_HOP_HEADERS = {
     "connection",
     "keep-alive",
@@ -94,6 +103,7 @@ HOP_BY_HOP_HEADERS = {
     "upgrade",
     "host",
     "content-length",
+    "accept-encoding",
 }
 
 
